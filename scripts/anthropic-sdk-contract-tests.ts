@@ -65,10 +65,18 @@
  *    APIUserAbortError branch, which the SDK path cannot isolate (the SDK
  *    raises APIUserAbortError only when the signal is aborted).
  * Not pinned: real sockets (undici aborting a live body), wall-clock timing.
+ *
+ * Added by the 2026-12-16 round (1.8.0 -> 1.21.0): the mid-stream drop arm
+ * (1.17.0 raises APIConnectionError, so the log line gains "status none", and
+ * a stream already handed over is not sent again) and the stream idle arm
+ * (1.19.0 ends a stream silent for 5 minutes, which the 8-minute one-file
+ * budget no longer reaches first).
  */
 import { isDeepStrictEqual } from "node:util";
 import Anthropic from "@anthropic-ai/sdk";
 import {
+  RFP_VISION_FILE_BUDGET_MS,
+  RFP_VISION_TOTAL_BUDGET_MS,
   VISION_FALLBACK_BETA,
   VISION_MAX_TOKENS,
   VISION_MIN_CALL_MS,
@@ -320,6 +328,81 @@ async function main() {
         clock.uninstall();
       }
     }
+
+    // 1.17.0 (round of 2026-12-16, 1.8.0 -> 1.21.0): a connection that drops
+    // mid-stream raises APIConnectionError (an APIError with no status, the
+    // runtime's TypeError as its cause) where 1.8.0 raised a plain
+    // AnthropicError, and a stream already handed to the caller is not sent
+    // again. The reason stays api_error; the log line now says "status none".
+    guard.step("mid-stream drop arm (the connection drops after the first text)");
+    {
+      const sent = { n: 0 };
+      handler = async () => {
+        sent.n++;
+        const first = [
+          { event: "message_start", data: { type: "message_start", message } },
+          { event: "content_block_start", data: { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } } },
+          { event: "content_block_delta", data: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "Page one " } } },
+        ].map((e) => `event: ${e.event}\ndata: ${JSON.stringify(e.data)}\n\n`).join("");
+        let pulls = 0;
+        const body = new ReadableStream<Uint8Array>({
+          pull(c) {
+            if (pulls++ === 0) c.enqueue(new TextEncoder().encode(first));
+            else c.error(new TypeError("terminated")); // what undici raises when the socket closes mid-body
+          },
+        });
+        return new Response(body, { status: 200, headers: { "content-type": "text/event-stream", "request-id": "req_drop" } });
+      };
+      const dropped = await extractVisionText({ name: "x.pdf", buf: pdf, mediaType: "application/pdf", budgetMs: 60_000, maxChars: 10_000 });
+      check("drop: maps to api_error", dropped, { ok: false, reason: "api_error" });
+      check("drop: a stream already handed over is not sent again (one request)", sent.n, 1);
+      check("drop: the log line says status none (APIConnectionError is an APIError with no status)", warns.at(-1), "[rfp] vision transcription failed: api_error status none");
+    }
+
+    // 1.19.0: a stream that receives no data for 5 minutes (streamIdleTimeout,
+    // default 300000 ms) ends with APIConnectionTimeoutError. A single pending
+    // file gets the whole 8-minute budget (RFP_VISION_TOTAL_BUDGET_MS), so a
+    // silent connection now ends at 5 minutes, still as "timeout". With two or
+    // more files the 4-minute per-file budget still ends it first.
+    guard.step("stream idle arm (data stops after message_start; the one-file budget)");
+    {
+      const sent = { n: 0 };
+      handler = async (_input, init) => {
+        sent.n++;
+        let ctl: ReadableStreamDefaultController<Uint8Array> | undefined;
+        const body = new ReadableStream<Uint8Array>({
+          start(c) {
+            ctl = c;
+            c.enqueue(new TextEncoder().encode(`event: message_start\ndata: ${JSON.stringify({ type: "message_start", message })}\n\n`));
+          },
+        });
+        const signal = init?.signal;
+        signal?.addEventListener("abort", () => {
+          try { ctl?.error(signal.reason ?? new DOMException("aborted", "AbortError")); } catch { /* already closed */ }
+        }, { once: true });
+        return new Response(body, { status: 200, headers: { "content-type": "text/event-stream", "request-id": "req_idle" } });
+      };
+      const clock = installVirtualClock();
+      try {
+        let idle: VisionResult | undefined;
+        const p = extractVisionText({ name: "x.pdf", buf: pdf, mediaType: "application/pdf", budgetMs: RFP_VISION_TOTAL_BUDGET_MS, maxChars: 10_000 }).then((r) => (idle = r));
+        for (let i = 0; i < 500 && sent.n === 0; i++) await clock.drain(1); // until the request is out
+        await clock.drain();
+        await clock.runUntil(300_000 - 1);
+        check("idle: nothing settles before 5 minutes of silence", idle, undefined);
+        await clock.runUntil(300_000);
+        check("idle: the call settles at 5 minutes of silence, before the 8-minute budget", idle !== undefined, true);
+        check("idle: the SDK's idle cut maps to timeout", idle, { ok: false, reason: "timeout" });
+        check("idle: one request", sent.n, 1);
+        check("idle: the log line names the reason and no status", warns.at(-1), "[rfp] vision transcription failed: timeout status none");
+        check("idle: no timer left behind", clock.pending().length, 0);
+        if (idle === undefined) await clock.runUntil(RFP_VISION_TOTAL_BUDGET_MS); // let the budget end the call
+        await p;
+      } finally {
+        clock.uninstall();
+      }
+    }
+    check("budget: the per-file budget is below the SDK's 5-minute stream idle cut", RFP_VISION_FILE_BUDGET_MS < 300_000, true);
     handler = recording;
 
     // The two branches the SDK path cannot isolate, on the exported mapping:
