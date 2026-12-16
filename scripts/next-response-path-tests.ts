@@ -1,7 +1,8 @@
-// What a visitor receives from a route handler on THIS next (16.4.6 since 2026-11-19): Next's own sendResponse +
-// NodeNextRequest/NodeNextResponse + its compression middleware, over a loopback server, the path a route handler's
-// Response takes under `next start`. Pins the three assumptions this host's next update made (the module session's
-// independent reader, 2026-11-19, note b; the dependency-upgrade rule wants a test per assumption):
+// What a visitor receives from a route handler on THIS next (16.4.6 from 2026-11-19, 16.5.2 from 2026-12-16): Next's
+// own sendResponse + NodeNextRequest/NodeNextResponse + its compression middleware, over a loopback server, the path a
+// route handler's Response takes under `next start`. Pins the three assumptions this host's next update made (the
+// module session's independent reader, 2026-11-19, note b; the dependency-upgrade rule wants a test per assumption),
+// and a fourth from the 16.5.2 move: a HEAD answer cancels its unread body (GHSA-88fg-wmqf-r2vf, fixed in 16.5.2):
 //   1. the module's narration hand-off to nginx (status 200, X-Accel-Redirect, the audio type, no body) passes Next's
 //      compression and sender untouched: no Content-Encoding, no Vary added by them, the header kept, no body (under
 //      `next start` the app router's base server adds its own `vary: rsc, …` before this path; not run here);
@@ -83,6 +84,21 @@ async function main() {
       assert.equal(got.headers["vary"], undefined, method);
       assert.equal(got.body.length, 0, method);
     }
+  });
+
+  await ok("16.5.2 (GHSA-88fg-wmqf-r2vf): a HEAD answer cancels a streaming body instead of leaving it unread", async () => {
+    // A GET route without its own HEAD answers HEAD through the GET handler. Up to 16.5.1 Next ended the reply and left
+    // the body unread, so an endless producer kept running for nothing; 16.5.2 cancels it. The module's audio route
+    // (export const HEAD = GET) answers with no body, so the narration case above is unchanged by this.
+    let cancelled = false;
+    const chunk = new TextEncoder().encode("x".repeat(1024));
+    const got = await serve(() => new Response(new ReadableStream<Uint8Array>({
+      pull(c) { c.enqueue(chunk); },
+      cancel() { cancelled = true; },
+    }), { headers: { "content-type": "application/octet-stream" } }), "HEAD");
+    assert.equal(got.status, 200);
+    await new Promise((r) => setTimeout(r, 200));
+    assert.equal(cancelled, true, "the unread body of a HEAD answer was never cancelled");
   });
 
   await ok("control: compression is live in this harness (a compressible JSON body is gzipped when the client asks)", async () => {

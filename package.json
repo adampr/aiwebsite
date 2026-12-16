@@ -92,6 +92,7 @@
     "test:aicompany": "tsx scripts/aicompany-upgrade-contract-tests.ts",
     "test:zod": "tsx scripts/zod-contract-tests.ts",
     "test:nextwire": "tsx scripts/next-response-path-tests.ts",
+    "test:nextconfig": "tsx scripts/next-config-contract-tests.ts",
     "test:audiofallback": "vitest run"
   },
   "dependencies": {
@@ -105,7 +106,7 @@
     "jszip": "^3.10.2",
     "maxmind": "^5.1.0",
     "mmdb-lib": "^3.0.5",
-    "next": "16.4.6",
+    "next": "16.5.2",
     "pdfjs-dist": "^6.5.438",
     "pdfkit": "^0.20.2",
     "postgres": "^3.4.9",
@@ -123,7 +124,7 @@
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "eslint": "^9.39.5",
-    "eslint-config-next": "16.4.6",
+    "eslint-config-next": "16.5.2",
     "tailwindcss": "^4.3.5",
     "tsx": "^4",
     "typescript": "^6.0.3",
