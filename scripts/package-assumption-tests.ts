@@ -5,6 +5,9 @@
 //   maxmind (5.1.0 -> 5.1.1): 5.1.0 pinned mmdb-lib 3.0.3 exactly and so kept its own copy; 5.1.1 asks 3.0.5, which
 //   fixes the decoder's circular pointers and out-of-memory errors on a damaged file. The module's src/tracking/ip-org.ts
 //   opens the GeoLite2-ASN database with open() and reads it with reader.get(ip).
+//   postgres (3.4.9 -> 3.4.11): 3.4.11 stops treating any object with a `raw` array as a tagged template (a JSON body
+//   could become SQL); 3.4.10 keeps a connection usable after a query fails to build. drizzle's call shape and the Date
+//   serializer stay as they were.
 import assert from "node:assert";
 import { createRequire } from "node:module";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -117,6 +120,40 @@ async function main() {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  // ---- postgres (3.4.9 -> 3.4.11) --------------------------------------------------------------------------------
+  // drizzle-orm's postgres-js session sends every query through client.unsafe(text, params); the module builds the
+  // client with postgres(url, options). No query below runs: postgres.js connects only when a query is awaited.
+  {
+    const postgres = req("postgres") as (url: string, o: object) => {
+      (strings: unknown, ...args: unknown[]): unknown;
+      unsafe: (q: string, p: unknown[]) => Promise<unknown> & { tagged: boolean; strings: unknown; args: unknown[] };
+      options: { serializers: Record<number, (x: unknown) => string> };
+      end: (o: { timeout: number }) => Promise<void>;
+    };
+    const sql = postgres("postgres://nobody:none@127.0.0.1:9/none", { max: 1, connect_timeout: 1 });
+    try {
+      await ok("postgres 3.4.11: an object with a raw array (parsed JSON, say) passed to sql() is a helper, not a tagged template", () => {
+        const body = JSON.parse('{"raw": [], "0": "(x) select 1"}') as unknown;
+        const built = sql(body);
+        assert.ok(!(built instanceof Promise), "sql(object with raw) built a query from it (fixed in 3.4.11)");
+      });
+
+      await ok("postgres: unsafe(text, params), the call drizzle makes, still builds an untagged query of that text and those params", () => {
+        const q = sql.unsafe("select $1::int as n", [1]);
+        assert.ok(q instanceof Promise);
+        assert.equal(q.tagged, false);
+        assert.deepEqual(q.strings, ["select $1::int as n"]);
+        assert.deepEqual(q.args, [1]);
+      });
+
+      await ok("postgres: a Date bound as timestamptz (oid 1184) is still sent as its ISO string", () => {
+        assert.equal(sql.options.serializers[1184](new Date(Date.UTC(2026, 11, 16, 12, 0, 0))), "2026-12-16T12:00:00.000Z");
+      });
+    } finally {
+      await sql.end({ timeout: 0 });
+    }
+  }
 
   guard.reached();
   console.log(`\npackage-assumptions: ${passed} passed`);
