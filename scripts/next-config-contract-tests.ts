@@ -7,10 +7,11 @@
 //      (16.5.0 #100604).
 //   2. experimental.proxyClientMaxBodySize "112mb": Next still normalises it and still hands it to the body clone that
 //      src/proxy.ts forces on every request, so an upload between 10 MB and 112 MB reaches its route whole.
-//   3. The image optimizer: this site sets no `images` key and renders no next/image, so /_next/image accepts every
-//      local path without a query string and, since 16.5.0 (#98271), follows a redirect from it. Every redirect a
-//      visitor can steer goes through the module's validateRedirect; the inventory below makes a NEW redirect in src/
-//      fail here until someone has checked that it cannot send the optimizer off this origin.
+//   3. The image optimizer: this site renders no next/image, and its only `images` setting is maximumRedirects: 0
+//      (2026-12-16, review finding S3). /_next/image accepts every local path without a query string. Since 16.5.0
+//      (#98271) it would follow a redirect from such a path to any host; with 0 it answers 508 at the first redirect.
+//      Every redirect a visitor can steer also goes through the module's validateRedirect, and the inventory below
+//      makes a NEW redirect in src/ fail here until someone has checked it.
 //   4. The new @next/safe-image-optimization package (16.5.0) stays unloaded: this site sets no imgOptSafeMode.
 //   5. distDir (GHSA-rq6j-fh97-5944): the output stays in .next.
 import assert from "node:assert";
@@ -140,24 +141,63 @@ async function main() {
   });
 
   // ---- 3. The image optimizer ------------------------------------------------------------------------------------
-  await ok("this site sets no images key and renders no next/image (src/ and the module)", () => {
-    assert.equal((nextConfig as { images?: unknown }).images, undefined);
+  await ok("this site's only images setting is maximumRedirects: 0, and it renders no next/image (src/ and the module)", () => {
+    assert.deepEqual((nextConfig as { images?: unknown }).images, { maximumRedirects: 0 });
     const files = [...walk(path.join(ROOT, "src")), ...walk(path.join(ROOT, "packages/aicompany/src"))];
     assert.ok(files.length > 200, `only ${files.length} source files read`);
     const users = files.filter((f) => /from\s+["']next\/image["']|getImageProps|_next\/image\?/.test(readFileSync(f, "utf8")));
     assert.deepEqual(users.map((f) => path.relative(ROOT, f)), [], "a next/image consumer exists: give images a localPatterns entry");
   });
 
-  await ok("Next's optimizer defaults apply: every local path WITHOUT a query is a source, no remote host, at most 3 redirects", () => {
+  await ok("Next's optimizer settings: every local path WITHOUT a query is a source, no remote host, no redirect followed", () => {
     // With no images.localPatterns, Next's loader allows every local path but no query string ("All paths are not
     // allowed for a search query by default", next/dist/server/config.js). So /_next/image cannot reach a local
-    // route's query parameters, which is where a visitor would steer a redirect.
+    // route's query parameters, which is where a visitor would steer a redirect. Next's default for
+    // maximumRedirects is 3 (next/dist/shared/lib/image-config.js); next.config.ts sets 0.
     const im = loaded.images;
     assert.deepEqual(im.localPatterns, [{ pathname: "**", search: "" }]);
     assert.deepEqual(im.remotePatterns, []);
     assert.deepEqual(im.domains, []);
-    assert.equal(im.maximumRedirects, 3);
+    assert.equal(im.maximumRedirects, 0);
     assert.equal(im.dangerouslyAllowSVG, false);
+  });
+
+  await ok("images.maximumRedirects 0: Next's own internal image fetch answers 508 at the first redirect and follows none", async () => {
+    // next/dist/server/image-optimizer.js fetchInternalImage checks `count === 0` (count starts at
+    // images.maximumRedirects) BEFORE validateUrlParam and before fetchExternalImage. So neither a local hop nor an
+    // off-site one is taken. The local arm runs first: while it fails, the off-site arm never runs, so this case
+    // never opens a network connection.
+    type MockRes = { statusCode: number; setHeader(k: string, v: string): unknown; write(b: Buffer): unknown; end(): unknown };
+    type Handler = (mreq: { url?: string }, mres: MockRes) => Promise<void>;
+    const io = req("next/dist/server/image-optimizer.js") as {
+      fetchInternalImage: (href: string, r: unknown, s: unknown, h: Handler, images: Record<string, unknown>) => Promise<{ buffer: Buffer }>;
+    };
+    const png = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex");
+    const run = async (images: Record<string, unknown>, location: string) => {
+      const hops: string[] = [];
+      const handle: Handler = async (mreq, mres) => {
+        hops.push(String(mreq.url));
+        if (mreq.url === "/source") {
+          mres.statusCode = 307;
+          mres.setHeader("Location", location);
+        } else {
+          mres.statusCode = 200;
+          mres.setHeader("Content-Type", "image/png");
+          mres.write(png);
+        }
+        mres.end();
+      };
+      try {
+        const got = await io.fetchInternalImage("/source", { method: "GET", socket: null }, {}, handle, images);
+        return { hops, status: 200, bytes: got.buffer.length };
+      } catch (e) {
+        return { hops, status: (e as { statusCode?: number }).statusCode ?? -1, bytes: 0 };
+      }
+    };
+    assert.deepEqual(await run(loaded.images, "/landing"), { hops: ["/source"], status: 508, bytes: 0 }, "a local redirect was followed");
+    assert.deepEqual(await run(loaded.images, "https://evil.example/x"), { hops: ["/source"], status: 508, bytes: 0 }, "an off-site redirect was not refused at the first hop");
+    // Control: with Next's default of 3 the same local redirect IS followed, so the 508 above comes from the setting.
+    assert.deepEqual(await run({ ...loaded.images, maximumRedirects: 3 }, "/landing"), { hops: ["/source", "/landing"], status: 200, bytes: png.length });
   });
 
   await ok("every redirect a visitor steers goes through validateRedirect, which refuses every off-site form", async () => {
@@ -178,9 +218,10 @@ async function main() {
 
   await ok("the redirect inventory of src/ is unchanged (a new redirect must be checked against the optimizer)", () => {
     // Since next 16.5.0 /_next/image follows a redirect answered by a local source to ANY host, and re-checks no
-    // pattern on the hop. If this case fails, read the new redirect: it may name a fixed path on this site, a fixed
-    // identity-provider address, or a target that passed validateRedirect. Anything a request can point elsewhere
-    // needs images.localPatterns (or images.maximumRedirects: 0) first. Then update the count here.
+    // pattern on the hop. images.maximumRedirects: 0 stops that today (case above); this inventory is the second
+    // wall, for the day someone raises the setting. If this case fails, read the new redirect: it may name a fixed
+    // path on this site, a fixed identity-provider address, or a target that passed validateRedirect. Anything a
+    // request can point elsewhere needs images.localPatterns first. Then update the count here.
     const expected: Record<string, number> = {
       "src/app/admin/governance/page.tsx": 1,
       "src/app/admin/layout.tsx": 1,

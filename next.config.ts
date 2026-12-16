@@ -20,6 +20,14 @@ const nextConfig: NextConfig = {
   // bundling breaks that resolution (upstream foliojs/pdfkit#1801) and the
   // first doc.font() call throws. Run both from node_modules.
   serverExternalPackages: ["pdfjs-dist", "pdfkit"],
+  // The site renders no next/image, so /_next/image serves no picture here.
+  // Since next 16.5.0 the optimizer follows a redirect from a local source
+  // to ANY host (next/dist/server/image-optimizer.js fetchInternalImage).
+  // 0 makes it answer 508 at the first redirect instead (package round
+  // 2026-12-16, review finding S3). Pinned by test:nextconfig.
+  images: {
+    maximumRedirects: 0,
+  },
   // src/proxy.ts runs on every route, and Next 16.3 then buffers each
   // request body through a clone capped at 10 MB by default
   // (experimental.proxyClientMaxBodySize, next/dist/server/next-server.js
