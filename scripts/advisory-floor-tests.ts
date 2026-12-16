@@ -6,6 +6,8 @@
 //   7.8.6): every copy in the lock and on disk is on a fixed version, every copy parses the crafted range quickly, and
 //   the calls its owners make (sharp at load, the lint plugins) still answer the same.
 //   cross-spawn (three Windows-only advisories; fixed in 7.1.1): eslint's copy is fixed and its one call shape works.
+//   minimatch under typescript-eslint (two advisories; fixed in 11.0.8): typescript-eslint >= 8.73.0 asks minimatch 11;
+//   estree's one call still matches, and this repository's lint config still parses TSX and reports.
 import assert from "node:assert";
 import { createRequire } from "node:module";
 import { existsSync, readFileSync } from "node:fs";
@@ -131,6 +133,68 @@ async function main() {
     assert.equal(r.stdout.trim(), process.version);
     const missing = spawn.sync("no-such-command-aiw-1216", [], { encoding: "utf8" });
     assert.equal((missing.error as NodeJS.ErrnoException | undefined)?.code, "ENOENT");
+  });
+
+  // ---- minimatch under typescript-eslint (GHSA-g3hv-75wg-m249 fixed in 11.0.1, GHSA-c859-jr93-m5j4 fixed in 11.0.8) ---
+  // eslint-config-next/typescript loads typescript-eslint (^8.56.0, dev tree). Its estree asked minimatch ^10.2.2 up to
+  // 8.72.2 and asks ^11.0.1 from 8.73.0, so only a newer typescript-eslint moves that copy. estree's one call
+  // (dist/useProgramFromProjectService.js) matches a file path against allowDefaultProject globs with { dot: true }.
+  const tsePkgs = Object.keys(lock.packages).filter((k) => /(^|\/)node_modules\/(typescript-eslint|@typescript-eslint\/[^/]+)$/.test(k));
+  await ok("typescript-eslint: the package and every @typescript-eslint/* copy are one version >= 8.73.0, whose typescript peer admits the installed typescript", () => {
+    assert.ok(tsePkgs.length >= 5, `only ${tsePkgs.length} typescript-eslint packages in the lock`);
+    const versions = new Set(tsePkgs.map((p) => installedVersion(p)));
+    assert.equal(versions.size, 1, `typescript-eslint packages disagree: ${[...versions].join(", ")}`);
+    const [v] = [...versions];
+    assert.ok(atLeast(v, "8.73.0"), `typescript-eslint ${v} still pulls minimatch 10`);
+    const peer = (JSON.parse(readFileSync(path.join(ROOT, "node_modules/typescript-eslint/package.json"), "utf8")) as {
+      peerDependencies: Record<string, string>;
+    }).peerDependencies.typescript;
+    const ts = (req("typescript/package.json") as { version: string }).version;
+    const semver = req("semver") as { satisfies: (v: string, r: string) => boolean };
+    assert.ok(semver.satisfies(ts, peer), `typescript ${ts} is outside typescript-eslint's peer ${peer}`);
+  });
+
+  await ok("minimatch: no copy in the lock or on disk is in an advisory range (7.0.0 to 11.0.7); estree's copy is on the 11 line", () => {
+    for (const p of lockPaths("minimatch")) {
+      const v = installedVersion(p);
+      const major = Number(v.split(".")[0]);
+      assert.ok(major < 7 || atLeast(v, "11.0.8"), `${p}@${v} is open to GHSA-c859-jr93-m5j4 or GHSA-g3hv-75wg-m249`);
+    }
+    const estreeDir = path.dirname(req.resolve("@typescript-eslint/typescript-estree/package.json"));
+    const mm = createRequire(path.join(estreeDir, "package.json")).resolve("minimatch/package.json");
+    const v = (JSON.parse(readFileSync(mm, "utf8")) as { version: string }).version;
+    assert.ok(v.startsWith("11.") && atLeast(v, "11.0.8"), `estree -> minimatch ${v}`);
+  });
+
+  await ok("minimatch: estree's call (a file path against an allowDefaultProject glob, { dot: true }) matches as before", () => {
+    const estreeDir = path.dirname(req.resolve("@typescript-eslint/typescript-estree/package.json"));
+    const { minimatch } = createRequire(path.join(estreeDir, "package.json"))("minimatch") as {
+      minimatch: (p: string, g: string, o: object) => boolean;
+    };
+    assert.equal(minimatch("src/app/.well-known/route.ts", "src/**/*.ts", { dot: true }), true);
+    assert.equal(minimatch("scripts/x.ts", "*.ts", { dot: true }), false);
+    assert.equal(minimatch("eslint.config.mjs", "*.{js,mjs,cjs}", { dot: true }), true);
+    assert.equal(minimatch("scripts/x.test.ts", "scripts/*.ts", { dot: true }), true);
+  });
+
+  await ok("typescript-eslint: this repository's flat config still parses TSX through the typescript-eslint parser and its rules still report", async () => {
+    const { ESLint } = req("eslint") as { ESLint: new (o: object) => {
+      lintText: (code: string, o: object) => Promise<Array<{ messages: Array<{ ruleId: string | null; fatal?: boolean; message: string }> }>>;
+    } };
+    const eslint = new ESLint({ cwd: ROOT });
+    const code = [
+      "type Props = { on: boolean };",
+      "export function Widget({ on }: Props): React.ReactElement {",
+      "  const unused = 1;",
+      "  return <div>{on ? \"on\" : \"off\"}</div>;",
+      "}",
+      "",
+    ].join("\n");
+    const [res] = await eslint.lintText(code, { filePath: path.join(ROOT, "src/components/advisory-floor-probe.tsx") });
+    const fatal = res.messages.filter((m) => m.fatal);
+    assert.equal(fatal.length, 0, fatal.map((m) => m.message).join("; "));
+    assert.ok(res.messages.some((m) => m.ruleId === "@typescript-eslint/no-unused-vars"),
+      `no @typescript-eslint/no-unused-vars report: ${JSON.stringify(res.messages.map((m) => m.ruleId))}`);
   });
 
   guard.reached();
