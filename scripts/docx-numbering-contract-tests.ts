@@ -22,12 +22,13 @@
  * src/lib/rfp/export.ts embedPlainFonts rewrites (see that section below).
  * Added by the 2026-10-19 dependency round 2 (docx 9.11.0 -> 9.12.0);
  * style-id uniqueness and the default tab stop added 2026-10-24
- * (docx 9.12.0 -> 9.14.0).
+ * (docx 9.12.0 -> 9.14.0); U+FFFE/U+FFFF and per-document drawing ids added
+ * 2026-12-16 (docx 9.15.4 -> 9.17.0).
  */
 import { summaryGuard } from "./lib/summary-guard";
 import { isDeepStrictEqual } from "node:util";
 import JSZip from "jszip";
-import { AlignmentType, Document, LevelFormat, Packer, Paragraph } from "docx";
+import { AlignmentType, Document, ImageRun, LevelFormat, Packer, Paragraph } from "docx";
 
 let failures = 0;
 function check(label: string, actual: unknown, expected: unknown) {
@@ -148,6 +149,29 @@ async function main() {
   const cxml = (await cz.file("word/document.xml")?.async("string")) ?? "";
   check("text: no XML-forbidden control character survives in document.xml", /[\u0000-\u0008\u000B\u000C\u000E-\u001F]/.test(cxml), false);
   check("text: the words around them are kept", ["alpha", "beta", "gamma"].every((w) => cxml.includes(w)), true);
+
+  // ── docx 9.16 / 9.17 (round of 2026-12-16, 9.15.4 -> 9.17.0) ──
+  // 9.17.0 also leaves out U+FFFE and U+FFFF, which XML 1.0 forbids as well;
+  // the same PDF and model text can carry them.
+  const nz = await JSZip.loadAsync(await Packer.toBuffer(new Document({ sections: [{ children: [new Paragraph({ text: "alpha￾beta￿gamma" })] }] })));
+  const nxml = (await nz.file("word/document.xml")?.async("string")) ?? "";
+  check("text: U+FFFE and U+FFFF do not survive in document.xml (9.17.0)", /[￾￿]/.test(nxml), false);
+  check("text: the words around them are kept (U+FFFE, U+FFFF)", ["alpha", "beta", "gamma"].every((w) => nxml.includes(w)), true);
+  // 9.16.2 numbers drawing ids within each document. export.ts packs several
+  // images per RFP document in one long-lived server process: the ids must be
+  // unique inside a document, and the same document now packs to the same XML
+  // however many documents the process made before it.
+  const onePx = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==", "base64");
+  const imageDocXml = async () => {
+    const img = () => new ImageRun({ type: "png", data: onePx, transformation: { width: 10, height: 10 } });
+    const z = await JSZip.loadAsync(await Packer.toBuffer(new Document({ sections: [{ children: [new Paragraph({ children: [img(), img()] })] }] })));
+    return (await z.file("word/document.xml")?.async("string")) ?? "";
+  };
+  const firstXml = await imageDocXml();
+  const secondXml = await imageDocXml();
+  const docPrIds = [...firstXml.matchAll(/<wp:docPr id="(\d+)"/g)].map((m) => m[1]);
+  check("images: two drawings, with docPr ids unique inside the document", [docPrIds.length, new Set(docPrIds).size], [2, 2]);
+  check("images: the same document packs to the same document.xml (9.16.2)", firstXml === secondXml, true);
 
   guard.reached();
   console.log(failures === 0 ? "docx numbering contract: all checks passed" : `docx numbering contract: ${failures} FAILED`);
