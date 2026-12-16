@@ -69,8 +69,12 @@
  * Added by the 2026-12-16 round (1.8.0 -> 1.21.0): the mid-stream drop arm
  * (1.17.0 raises APIConnectionError, so the log line gains "status none", and
  * a stream already handed over is not sent again) and the stream idle arm
- * (1.19.0 ends a stream silent for 5 minutes, which the 8-minute one-file
- * budget no longer reaches first).
+ * (1.19.0's own streamIdleTimeout ends a stream silent for 300 s as a
+ * timeout). The idle cut is not new behaviour on Node 22: fetch already ended
+ * such a body at about 300 s (undici's bodyTimeout), which 1.8.0 surfaced as a
+ * plain error and the site logged as api_error. The independent review
+ * measured 301.7 s / api_error on 1.8.0 and 300.3 s / timeout on 1.21.0
+ * (review finding S2). Only the logged reason changed.
  */
 import { isDeepStrictEqual } from "node:util";
 import Anthropic from "@anthropic-ai/sdk";
@@ -359,11 +363,14 @@ async function main() {
       check("drop: the log line says status none (APIConnectionError is an APIError with no status)", warns.at(-1), "[rfp] vision transcription failed: api_error status none");
     }
 
-    // 1.19.0: a stream that receives no data for 5 minutes (streamIdleTimeout,
-    // default 300000 ms) ends with APIConnectionTimeoutError. A single pending
-    // file gets the whole 8-minute budget (RFP_VISION_TOTAL_BUDGET_MS), so a
-    // silent connection now ends at 5 minutes, still as "timeout". With two or
-    // more files the 4-minute per-file budget still ends it first.
+    // 1.19.0: a stream that receives no data for 300 s (streamIdleTimeout,
+    // default 300000 ms) ends with APIConnectionTimeoutError, logged as
+    // "timeout status none". This arm replaces fetch, so undici's own 300 s
+    // bodyTimeout never runs here: on Node 22 that timer already ended the
+    // same silent body (1.8.0 logged it as api_error), so a single pending
+    // file's 8-minute budget (RFP_VISION_TOTAL_BUDGET_MS) was never reached
+    // for a silent stream. Red on 1.8.0 shows only that the SDK's own timer is
+    // new. With two or more files the 4-minute per-file budget ends it first.
     guard.step("stream idle arm (data stops after message_start; the one-file budget)");
     {
       const sent = { n: 0 };
@@ -389,9 +396,9 @@ async function main() {
         for (let i = 0; i < 500 && sent.n === 0; i++) await clock.drain(1); // until the request is out
         await clock.drain();
         await clock.runUntil(300_000 - 1);
-        check("idle: nothing settles before 5 minutes of silence", idle, undefined);
+        check("idle: nothing settles before 300 s of silence", idle, undefined);
         await clock.runUntil(300_000);
-        check("idle: the call settles at 5 minutes of silence, before the 8-minute budget", idle !== undefined, true);
+        check("idle: the SDK's own idle timer settles the call at 300 s of silence (fetch stubbed, so undici's timer is out of the picture)", idle !== undefined, true);
         check("idle: the SDK's idle cut maps to timeout", idle, { ok: false, reason: "timeout" });
         check("idle: one request", sent.n, 1);
         check("idle: the log line names the reason and no status", warns.at(-1), "[rfp] vision transcription failed: timeout status none");
@@ -402,7 +409,7 @@ async function main() {
         clock.uninstall();
       }
     }
-    check("budget: the per-file budget is below the SDK's 5-minute stream idle cut", RFP_VISION_FILE_BUDGET_MS < 300_000, true);
+    check("budget: the per-file budget is below the 300 s stream idle cut", RFP_VISION_FILE_BUDGET_MS < 300_000, true);
     handler = recording;
 
     // The two branches the SDK path cannot isolate, on the exported mapping:
