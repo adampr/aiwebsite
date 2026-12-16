@@ -19,7 +19,9 @@
  * 2026-10-09 dependency-upgrade train (resend 6.17.1 -> 6.32.1); call 2 and
  * the module call-site note added after the 2026-10-10 refute (F1); the
  * dot-segment refusal cases added by the 2026-10-19 round 2 (6.34.1), and
- * their backslash / whitespace spellings by the 2026-11-15 round (6.38.1).
+ * their backslash / whitespace spellings by the 2026-11-15 round (6.38.1);
+ * the resource_in_use error and the one-copy check by the 2026-12-16 round
+ * (6.39.0 -> 6.45.0).
  */
 import { summaryGuard } from "./lib/summary-guard";
 import { isDeepStrictEqual } from "node:util";
@@ -108,6 +110,32 @@ async function main() {
       console.error = realError;
       check(`attachments.get(id ${JSON.stringify(id)}): no throw, data null, invalid_parameter, no request`, { threw, d: a.data, n: a.error?.name, calls: calls.length }, { threw: false, d: null, n: "invalid_parameter", calls: 0 });
     }
+
+    // ── 6.43.0 adds the resource_in_use error type (with `used_by`). Both
+    // receiving.get() callers (the site's intake and the module's inbound
+    // handler) read only error.message, so a new error type must still arrive
+    // in `error`, never as a throw. Added by the
+    // 2026-12-16 round (6.39.0 -> 6.45.0). ──
+    stubFetch(409, { name: "resource_in_use", message: "Domain is used by a broadcast", statusCode: 409, used_by: [{ object: "broadcast", id: "b_1" }] });
+    console.error = () => {};
+    const inUse = await resend.emails.receiving.get("in_1");
+    console.error = realError;
+    check("resource_in_use: data null, name, message and statusCode in `error` (no throw)", { d: inUse.data, n: inUse.error?.name, m: inUse.error?.message, s: inUse.error?.statusCode }, { d: null, n: "resource_in_use", m: "Domain is used by a broadcast", s: 409 });
+
+    // ── one resend for the site and the module (its peer is optional, >=4.0.0),
+    // at the round's version: a second copy would mean two SDKs with different
+    // fixes on one host. Added by the 2026-12-16 round; red on 6.39.0. ──
+    const { createRequire } = await import("node:module");
+    const path = await import("node:path");
+    const { readFileSync } = await import("node:fs");
+    // resend's "exports" map has no "./package.json", so resolve the entry and
+    // read the package.json of the folder that holds it.
+    const resendDir = (entry: string) => entry.slice(0, entry.lastIndexOf(`${path.sep}node_modules${path.sep}resend${path.sep}`)) + `${path.sep}node_modules${path.sep}resend`;
+    const siteResend = resendDir(createRequire(path.join(process.cwd(), "package.json")).resolve("resend"));
+    const moduleResend = resendDir(createRequire(path.join(process.cwd(), "packages/aicompany/package.json")).resolve("resend"));
+    const resendVersion = (JSON.parse(readFileSync(path.join(siteResend, "package.json"), "utf8")) as { version: string }).version;
+    check("one resend: the module resolves the site's copy", moduleResend, siteResend);
+    check("resend is 6.45.0 or a later 6.x", /^6\.(4[5-9]|[5-9]\d)\./.test(resendVersion) ? "ok" : resendVersion, "ok");
   } finally {
     globalThis.fetch = realFetch;
     console.error = realError;
