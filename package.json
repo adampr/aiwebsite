@@ -93,6 +93,7 @@
     "test:zod": "tsx scripts/zod-contract-tests.ts",
     "test:nextwire": "tsx scripts/next-response-path-tests.ts",
     "test:nextconfig": "tsx scripts/next-config-contract-tests.ts",
+    "test:advisoryfloors": "tsx scripts/advisory-floor-tests.ts",
     "test:audiofallback": "vitest run"
   },
   "dependencies": {
