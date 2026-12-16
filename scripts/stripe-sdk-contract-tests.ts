@@ -16,7 +16,11 @@
  * override path. Added by the 2026-10-09 dependency-upgrade train
  * (stripe 22.3.1 -> 23.0.0: API version 2026-06-24.dahlia -> 2026-09-30.endive);
  * re-run by the 2026-11-15 round (23.0.1 -> 23.1.0: 2026-09-30.endive ->
- * 2026-10-28.endive, which Stripe marks non-breaking).
+ * 2026-10-28.endive, which Stripe marks non-breaking). The 2026-12-16 round
+ * (23.1.0 -> 23.3.0: 2026-11-18.endive) adds the pinned-version floor, the
+ * refusal of a "." or ".." id before any request (the thanks page passes the
+ * visitor's session_id), the request id at the head of an API error's message
+ * (stripe-watch logs err.message) and a printed client without its key.
  */
 import { summaryGuard } from "./lib/summary-guard";
 import http from "node:http";
@@ -75,6 +79,7 @@ async function main() {
         return;
       }
       res.statusCode = 404;
+      res.setHeader("request-id", "req_test_404");
       res.end(JSON.stringify({ error: { type: "invalid_request_error", message: "no such route" } }));
     });
   });
@@ -152,6 +157,26 @@ async function main() {
   let threw = false;
   try { await stripe.checkout.sessions.retrieve("cs_missing"); } catch (e) { threw = e instanceof Stripe.errors.StripeError; }
   check("unknown session throws a Stripe.errors.StripeError", threw, true);
+
+  // ── 2026-12-16 round (23.1.0 -> 23.3.0) ──
+  // 23.2.0 pins 2026-11-18.endive; Stripe marks a new date within one release name (endive) non-breaking.
+  const [pinDate, pinName] = Stripe.API_VERSION.split(".");
+  check("pinned API version is 2026-11-18.endive or a later endive", [pinDate >= "2026-11-18", pinName], [true, "endive"]);
+  // 23.3.0 refuses a path with a "." or ".." segment before sending. The thanks page passes the visitor's
+  // session_id straight to retrieve() inside a catch that returns null, so such an id now ends there.
+  for (const id of [".", ".."]) {
+    seen.length = 0;
+    let err: unknown = null;
+    try { await stripe.checkout.sessions.retrieve(id); } catch (e) { err = e; }
+    check(`retrieve(${JSON.stringify(id)}): rejects and sends no request`, { threw: err instanceof Error, requests: seen.length }, { threw: true, requests: 0 });
+  }
+  // 23.2.0 puts the request id first in an API error's message; stripe-watch logs err.message.slice(0, 200).
+  let apiErr: { message?: string; requestId?: string } = {};
+  try { await stripe.checkout.sessions.retrieve("cs_missing"); } catch (e) { apiErr = e as Stripe.errors.StripeError; }
+  check("API error: message is \"[request id] Stripe's message\"; requestId is set", [apiErr.message, apiErr.requestId], ["[req_test_404] no such route", "req_test_404"]);
+  // 23.3.0: printing a client (console.log, util.inspect) no longer shows its API key.
+  const { inspect } = await import("node:util");
+  check("a printed client does not show the secret key", inspect(stripe, { depth: 8 }).includes("sk_test_contract"), false);
 
   // ── list (workshop payment alert poller): the real fetchCompleteSessions ──
   seen.length = 0;
