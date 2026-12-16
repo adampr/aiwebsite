@@ -10,9 +10,11 @@
 //   serializer stay as they were.
 //   sharp (0.35.5 -> 0.35.6): leak and validation fixes; one copy for Next and the module; the module's hero step
 //   (metadata, stats stdev, resize and WebP, blur placeholder) runs on it; the prebuilt glibc binding loads.
+//   tsx (4.23.15 -> 4.23.16): the transform cache moves to a private tsx-cache-<uid> folder (0700); a folder others
+//   can read is not used.
 import assert from "node:assert";
 import { createRequire } from "node:module";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { summaryGuard } from "./lib/summary-guard";
@@ -229,6 +231,55 @@ async function main() {
     );
     assert.ok(!objs.some((o) => o.includes(`${path.sep}sharp${path.sep}src${path.sep}build${path.sep}`)), "a locally built binding was loaded");
   });
+
+  // ---- tsx (4.23.15 -> 4.23.16) ----------------------------------------------------------------------------------
+  // Every test:* script and several units on the server (post-install.sh's timers, setup-vm.sh's config-json,
+  // blog-nightly and blog-digest units) run tsx, as more than one account. 4.23.16 keeps the transform cache in its own
+  // tmpdir/tsx-cache-<uid> folder, mode 0700, and refuses to use one that other accounts can read or write.
+  {
+    const { spawnSync } = await import("node:child_process");
+    const cli = path.join(ROOT, "node_modules/tsx/dist/cli.mjs");
+    const uid = process.getuid?.() ?? -1;
+    const runIn = (tmp: string) => {
+      const src = path.join(tmp, "probe.ts");
+      writeFileSync(src, "const n: number = 41;\nconsole.log(n + 1);\n");
+      return spawnSync(process.execPath, [cli, src], { env: { ...process.env, TMPDIR: tmp }, encoding: "utf8" });
+    };
+
+    await ok("tsx 4.23.16: the transform cache goes to a private tsx-cache-<uid> folder (0700, this account's)", () => {
+      const tmp = mkdtempSync(path.join(os.tmpdir(), "aiw-tsxcache-"));
+      try {
+        const r = runIn(tmp);
+        assert.equal(r.status, 0, r.stderr);
+        assert.equal(r.stdout, "42\n");
+        const cacheDir = path.join(tmp, `tsx-cache-${uid}`);
+        const st = statSync(cacheDir);
+        assert.ok(st.isDirectory() && st.uid === uid, `${cacheDir} is not this account's folder`);
+        assert.equal(st.mode & 0o077, 0, `cache folder mode ${(st.mode & 0o777).toString(8)}`);
+        assert.ok(readdirSync(cacheDir).length > 0, "nothing was cached");
+        const pipes = path.join(tmp, `tsx-${uid}`);
+        const leftover = existsSync(pipes) ? readdirSync(pipes) : [];
+        assert.deepEqual(leftover, [], "transform cache files left in the shared tsx-<uid> folder");
+      } finally {
+        rmSync(tmp, { recursive: true, force: true });
+      }
+    });
+
+    await ok("tsx: a cache folder others can read is left unused, and the script still runs", () => {
+      const tmp = mkdtempSync(path.join(os.tmpdir(), "aiw-tsxcache-"));
+      try {
+        const cacheDir = path.join(tmp, `tsx-cache-${uid}`);
+        mkdirSync(cacheDir);
+        chmodSync(cacheDir, 0o755);
+        const r = runIn(tmp);
+        assert.equal(r.status, 0, r.stderr);
+        assert.equal(r.stdout, "42\n");
+        assert.deepEqual(readdirSync(cacheDir), [], "tsx wrote its cache into a folder other accounts can read");
+      } finally {
+        rmSync(tmp, { recursive: true, force: true });
+      }
+    });
+  }
 
   guard.reached();
   console.log(`\npackage-assumptions: ${passed} passed`);
