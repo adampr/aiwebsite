@@ -12,6 +12,7 @@
 //   (metadata, stats stdev, resize and WebP, blur placeholder) runs on it; the prebuilt glibc binding loads.
 //   tsx (4.23.15 -> 4.23.16): the transform cache moves to a private tsx-cache-<uid> folder (0700); a folder others
 //   can read is not used.
+//   vitest (5.1.1 -> 5.1.2): bug fixes; one copy, which the module (devDependency ^5.1.1) resolves.
 import assert from "node:assert";
 import { createRequire } from "node:module";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -280,6 +281,22 @@ async function main() {
       }
     });
   }
+
+  // ---- vitest (5.1.1 -> 5.1.2) -----------------------------------------------------------------------------------
+  // The host runs vitest only for test:audiofallback; the module asks for it as a devDependency (^5.1.1). A second copy
+  // nested under packages/aicompany would mean two runners with different fixes (the v1.179.0 pin hit exactly that).
+  await ok("vitest: 5.1.2 or later, one copy, which the module resolves inside its own range", () => {
+    const lock = JSON.parse(readFileSync(path.join(ROOT, "package-lock.json"), "utf8")) as { packages: Record<string, { version?: string }> };
+    const copies = Object.keys(lock.packages).filter((k) => k === "node_modules/vitest" || k.endsWith("/node_modules/vitest"));
+    assert.deepEqual(copies, ["node_modules/vitest"]);
+    const v = lock.packages["node_modules/vitest"].version ?? "";
+    const [major, minor, patch] = v.split(".").map(Number);
+    assert.ok(major === 5 && (minor > 1 || (minor === 1 && patch >= 2)), `vitest ${v}`);
+    const fromModule = createRequire(path.join(ROOT, "packages/aicompany/package.json")).resolve("vitest");
+    assert.ok(fromModule.startsWith(path.join(ROOT, "node_modules/vitest") + path.sep), `the module resolves vitest at ${fromModule}`);
+    const modRange = (JSON.parse(readFileSync(path.join(ROOT, "packages/aicompany/package.json"), "utf8")) as { devDependencies: Record<string, string> }).devDependencies.vitest;
+    assert.match(modRange, /^\^5\.1\.[01]$/, `the module asks vitest ${modRange}; recheck the one-copy proof`);
+  });
 
   guard.reached();
   console.log(`\npackage-assumptions: ${passed} passed`);
