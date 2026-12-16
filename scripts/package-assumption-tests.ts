@@ -8,6 +8,8 @@
 //   postgres (3.4.9 -> 3.4.11): 3.4.11 stops treating any object with a `raw` array as a tagged template (a JSON body
 //   could become SQL); 3.4.10 keeps a connection usable after a query fails to build. drizzle's call shape and the Date
 //   serializer stay as they were.
+//   sharp (0.35.5 -> 0.35.6): leak and validation fixes; one copy for Next and the module; the module's hero step
+//   (metadata, stats stdev, resize and WebP, blur placeholder) runs on it; the prebuilt glibc binding loads.
 import assert from "node:assert";
 import { createRequire } from "node:module";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -154,6 +156,79 @@ async function main() {
       await sql.end({ timeout: 0 });
     }
   }
+
+  // ---- sharp (0.35.5 -> 0.35.6) ----------------------------------------------------------------------------------
+  // Next's image optimizer and the module's blog hero step (packages/aicompany/src/blog/hero.ts) load sharp; the root
+  // `overrides` entry keeps one copy. The hero step reads metadata() and the channel stdev from stats(), resizes to
+  // 1200x630 cover as WebP and makes a 16-pixel blurred WebP placeholder. 0.35.6 fixes memory leaks, makes stats()
+  // min/max floats (the hero step reads only stdev) and makes metadata() and stats() reject reliably on bad input.
+  await ok("sharp: 0.35.6 or later, one copy that next and the module both resolve, and the override stays ^0.35.5", () => {
+    const sharpDir = path.join(ROOT, "node_modules/sharp");
+    const v = version(path.join(sharpDir, "package.json"));
+    const m = /^0\.(\d+)\.(\d+)$/.exec(v);
+    assert.ok(m && Number(m[1]) === 35 && Number(m[2]) >= 6, `sharp ${v}`);
+    const lock = JSON.parse(readFileSync(path.join(ROOT, "package-lock.json"), "utf8")) as { packages: Record<string, unknown> };
+    assert.deepEqual(Object.keys(lock.packages).filter((k) => k === "node_modules/sharp" || k.endsWith("/node_modules/sharp")), ["node_modules/sharp"]);
+    const fromNext = createRequire(req.resolve("next/package.json")).resolve("sharp");
+    const fromModule = createRequire(path.join(ROOT, "packages/aicompany/package.json")).resolve("sharp");
+    for (const [who, p] of [["next", fromNext], ["the module", fromModule]]) {
+      assert.ok(p.startsWith(sharpDir + path.sep), `${who} resolves sharp at ${p}`);
+    }
+    const pkg = JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as {
+      dependencies: Record<string, string>;
+      overrides: Record<string, string>;
+    };
+    assert.equal(pkg.overrides.sharp, "^0.35.5");
+    assert.equal(pkg.overrides.postcss, "^8.5.29");
+    assert.equal(pkg.dependencies.sharp, "^0.35.5");
+  });
+
+  await ok("sharp: the module's hero step validates, resizes and blurs through the installed sharp", async () => {
+    const { validateHeroImage, processHeroImage, generateBlurDataUrl, HERO_WIDTH, HERO_HEIGHT } = await import(
+      "@aicompany/core/blog/hero"
+    );
+    const sharp = req("sharp") as (o?: unknown) => {
+      png: (o?: object) => { toBuffer: () => Promise<Buffer> };
+      metadata: () => Promise<{ width?: number; height?: number; format?: string }>;
+    };
+    const noisy = await sharp({ create: { width: 800, height: 420, channels: 3, noise: { type: "gaussian", mean: 128, sigma: 40 } } })
+      .png()
+      .toBuffer();
+    assert.equal(await validateHeroImage(noisy), null);
+    const solid = await sharp({ create: { width: 800, height: 420, channels: 3, background: { r: 30, g: 90, b: 160 } } })
+      .png({ compressionLevel: 0 })
+      .toBuffer();
+    assert.ok(solid.length >= 10_240, `solid test image is ${solid.length} bytes`);
+    assert.equal(await validateHeroImage(solid), "image is effectively solid/blank (near-zero variance)");
+    await assert.rejects(validateHeroImage(Buffer.alloc(20_000, 7)), "a buffer that is no image must reject, not pass");
+    const hero = await processHeroImage(noisy);
+    assert.deepEqual(
+      await sharp(hero).metadata().then((x) => [x.format, x.width, x.height]),
+      ["webp", HERO_WIDTH, HERO_HEIGHT],
+    );
+    const blur = await generateBlurDataUrl(noisy);
+    assert.match(blur, /^data:image\/webp;base64,/);
+    const tiny = await sharp(Buffer.from(blur.split(",")[1], "base64")).metadata();
+    assert.deepEqual([tiny.format, tiny.width], ["webp", 16]);
+  });
+
+  await ok("sharp: the prebuilt glibc binding of the installed version is the one loaded under this Node (no local build)", () => {
+    req("sharp");
+    // The binding loads libvips by a relative path (lib/../../sharp-libvips-…), so normalise every entry.
+    const objs = (process.report.getReport() as unknown as { sharedObjects: string[] }).sharedObjects.map((o) => path.resolve(o));
+    const bindings = objs.filter((o) => /[\\/]sharp-[a-z0-9.-]+\.node$/.test(o));
+    const v = version(path.join(ROOT, "node_modules/sharp/package.json"));
+    assert.deepEqual(
+      bindings,
+      [path.join(ROOT, `node_modules/@img/sharp-linux-x64/lib/sharp-linux-x64-${v}.node`)],
+      `loaded sharp bindings: ${JSON.stringify(bindings)} (the servers are Ubuntu x64, glibc)`,
+    );
+    assert.ok(
+      objs.some((o) => o.startsWith(path.join(ROOT, "node_modules/@img/sharp-libvips-linux-x64/lib") + path.sep)),
+      "libvips must come from @img/sharp-libvips-linux-x64",
+    );
+    assert.ok(!objs.some((o) => o.includes(`${path.sep}sharp${path.sep}src${path.sep}build${path.sep}`)), "a locally built binding was loaded");
+  });
 
   guard.reached();
   console.log(`\npackage-assumptions: ${passed} passed`);
