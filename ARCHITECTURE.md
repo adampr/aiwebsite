@@ -1946,9 +1946,12 @@ aiwebsite/
 │                               change (they had been calibrated against the
 │                               inflated bytes, so the repair tripped them);
 │                               transpilePackages:["@aicompany/core"];
-│                               serverExternalPackages:["pdfjs-dist"] (pdf.js loads its
-│                               worker via an import relative to pdf.mjs — bundling it
-│                               into .next/server breaks every PDF extraction);
+│                               serverExternalPackages:["pdfjs-dist","pdfkit"] (pdf.js
+│                               loads its worker via an import relative to pdf.mjs —
+│                               bundling it into .next/server breaks every PDF
+│                               extraction; pdfkit >=0.20 loads its standard fonts
+│                               through a package-internal import map that bundling
+│                               breaks);
 │                               images:{maximumRedirects:0} (2026-12-16, package-round
 │                               review S3): the site renders no next/image; since next
 │                               16.5.0 /_next/image follows a local source's redirect to
