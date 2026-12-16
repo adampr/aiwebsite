@@ -150,7 +150,12 @@ async function main() {
       peerDependencies: Record<string, string>;
     }).peerDependencies.typescript;
     const ts = (req("typescript/package.json") as { version: string }).version;
-    const semver = req("semver") as { satisfies: (v: string, r: string) => boolean };
+    // semver comes from @typescript-eslint/typescript-estree, which declares it (^7) and uses it for its own
+    // TypeScript version check (dist/version-check.js). This repository declares no semver, and the root copy is
+    // whichever version npm hoists (6.3.2 since the round's last commit), so the test must not lean on it.
+    const estreeReq = createRequire(req.resolve("@typescript-eslint/typescript-estree/package.json"));
+    const semver = estreeReq("semver") as { satisfies: (v: string, r: string) => boolean };
+    assert.equal((estreeReq("semver/package.json") as { version: string }).version.split(".")[0], "7", "estree's semver is not its declared 7.x line");
     assert.ok(semver.satisfies(ts, peer), `typescript ${ts} is outside typescript-eslint's peer ${peer}`);
   });
 
