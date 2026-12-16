@@ -1,0 +1,130 @@
+// What this repository assumes about the packages the round of 2026-12-16 moved, one block per package that has no
+// contract script of its own (resend, stripe, docx and the Anthropic SDK keep theirs). Each block drives the real
+// installed package. Run: npm run test:pkgassumptions (tsx, no network, no DB, no key, no server).
+//
+//   maxmind (5.1.0 -> 5.1.1): 5.1.0 pinned mmdb-lib 3.0.3 exactly and so kept its own copy; 5.1.1 asks 3.0.5, which
+//   fixes the decoder's circular pointers and out-of-memory errors on a damaged file. The module's src/tracking/ip-org.ts
+//   opens the GeoLite2-ASN database with open() and reads it with reader.get(ip).
+import assert from "node:assert";
+import { createRequire } from "node:module";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { summaryGuard } from "./lib/summary-guard";
+
+const ROOT = path.resolve(import.meta.dirname, "..");
+const req = createRequire(path.join(ROOT, "package.json"));
+
+let passed = 0;
+async function ok(name: string, fn: () => void | Promise<void>) {
+  guard.step(name);
+  await fn();
+  passed++;
+  console.log(`  ok   ${name}`);
+}
+
+const version = (pkgJson: string) => (JSON.parse(readFileSync(pkgJson, "utf8")) as { version: string }).version;
+
+// ---- a minimal MaxMind DB (format 2.0), built here so the test needs no 12 MB download -----------------------------
+// One IPv4 network, 1.2.3.0/24, mapped to an ASN record shaped like GeoLite2-ASN's; every other address has no data.
+function mmdbValue(v: unknown): Buffer {
+  // Control byte: type in the top 3 bits (0 = extended, the type then follows as type - 7), size in the low 5 bits;
+  // a size of 29 to 284 is written as 29 plus one byte after the control (and type) bytes.
+  const ctrl = (type: number, size: number) => {
+    assert.ok(size < 285);
+    const sizeBits = size < 29 ? size : 29;
+    const extra = size < 29 ? [] : [size - 29];
+    if (type <= 7) return Buffer.from([(type << 5) | sizeBits, ...extra]);
+    return Buffer.from([sizeBits, type - 7, ...extra]);
+  };
+  if (typeof v === "string") {
+    const b = Buffer.from(v, "utf8");
+    return Buffer.concat([ctrl(2, b.length), b]);
+  }
+  if (typeof v === "number") {
+    // uint32 (type 6) for small integers, uint16 (type 5) when it fits; minimal big-endian bytes.
+    const bytes: number[] = [];
+    for (let n = v; n > 0; n = Math.floor(n / 256)) bytes.unshift(n % 256);
+    return Buffer.concat([ctrl(v < 65536 ? 5 : 6, bytes.length), Buffer.from(bytes)]);
+  }
+  if (typeof v === "bigint") {
+    const bytes: number[] = [];
+    for (let n = v; n > 0n; n /= 256n) bytes.unshift(Number(n % 256n));
+    return Buffer.concat([ctrl(9, bytes.length), Buffer.from(bytes)]);
+  }
+  if (Array.isArray(v)) return Buffer.concat([ctrl(11, v.length), ...v.map(mmdbValue)]);
+  const entries = Object.entries(v as Record<string, unknown>);
+  assert.ok(entries.length < 29);
+  return Buffer.concat([ctrl(7, entries.length), ...entries.flatMap(([k, x]) => [mmdbValue(k), mmdbValue(x)])]);
+}
+
+function buildAsnMmdb(): Buffer {
+  const prefix = [1, 2, 3].flatMap((o) => Array.from({ length: 8 }, (_, i) => (o >> (7 - i)) & 1)); // 24 bits
+  const nodeCount = prefix.length; // one node per bit on the path
+  const data = mmdbValue({ autonomous_system_number: 64500, autonomous_system_organization: "Example Org" });
+  const dataPointer = nodeCount + 16; // offset 0 in the data section
+  const tree = Buffer.alloc(nodeCount * 6); // record size 24: two 3-byte records per node
+  for (let i = 0; i < nodeCount; i++) {
+    const next = i + 1 < nodeCount ? i + 1 : dataPointer;
+    const left = prefix[i] === 0 ? next : nodeCount; // nodeCount = "no data"
+    const right = prefix[i] === 1 ? next : nodeCount;
+    tree.writeUIntBE(left, i * 6, 3);
+    tree.writeUIntBE(right, i * 6 + 3, 3);
+  }
+  const meta = mmdbValue({
+    node_count: nodeCount,
+    record_size: 24,
+    ip_version: 4,
+    database_type: "GeoLite2-ASN",
+    languages: ["en"],
+    binary_format_major_version: 2,
+    binary_format_minor_version: 0,
+    build_epoch: 1796000000n,
+    description: { en: "package-assumption test" },
+  });
+  return Buffer.concat([tree, Buffer.alloc(16), data, Buffer.from("\xAB\xCD\xEFMaxMind.com", "latin1"), meta]);
+}
+
+async function main() {
+  // ---- maxmind ---------------------------------------------------------------------------------------------------
+  await ok("maxmind: 5.1.1 or later, and it resolves the one root mmdb-lib >= 3.0.5 (5.1.0 kept its own 3.0.3)", () => {
+    const mmDir = path.dirname(req.resolve("maxmind/package.json"));
+    const v = version(path.join(mmDir, "package.json"));
+    assert.ok(/^5\./.test(v) && v !== "5.1.0" && !/^5\.0\./.test(v), `maxmind ${v}`);
+    const libPkg = createRequire(path.join(mmDir, "package.json")).resolve("mmdb-lib/package.json");
+    assert.equal(path.dirname(libPkg), path.join(ROOT, "node_modules/mmdb-lib"), `maxmind resolves ${libPkg}`);
+    const lv = version(libPkg);
+    assert.ok(/^3\.0\.([5-9]|\d\d)/.test(lv), `mmdb-lib ${lv}`);
+  });
+
+  await ok("maxmind: open() reads a GeoLite2-ASN-shaped database and get() answers as ip-org.ts reads it", async () => {
+    const { open, validate } = req("maxmind") as {
+      open: (p: string) => Promise<{ get: (ip: string) => Record<string, unknown> | null; metadata: { databaseType: string } }>;
+      validate: (ip: string) => boolean;
+    };
+    const dir = mkdtempSync(path.join(os.tmpdir(), "aiw-mmdb-"));
+    try {
+      const file = path.join(dir, "GeoLite2-ASN.mmdb");
+      writeFileSync(file, buildAsnMmdb());
+      const reader = await open(file);
+      assert.equal(reader.metadata.databaseType, "GeoLite2-ASN");
+      assert.deepEqual(reader.get("1.2.3.4"), { autonomous_system_number: 64500, autonomous_system_organization: "Example Org" });
+      assert.equal(reader.get("1.2.4.4"), null);
+      assert.equal(reader.get("8.8.8.8"), null);
+      assert.equal(validate("1.2.3.4"), true);
+      assert.equal(validate("not-an-ip"), false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  guard.reached();
+  console.log(`\npackage-assumptions: ${passed} passed`);
+}
+
+// This script cannot exit 0 without reaching its summary (scripts/lib/summary-guard.ts).
+const guard = summaryGuard("package-assumption-tests");
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});
