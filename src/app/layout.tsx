@@ -85,13 +85,16 @@ export default function RootLayout({
             Google Fonts stylesheet. The Cloudflare Fonts feature rewrote
             that link at the edge, and React then failed to hydrate every
             page (error #418). Because the CSS names font files, Next adds
-            <link rel="preconnect" href="/"> (the site's own origin) to
-            prerendered pages and <meta name="next-size-adjust"> to every
-            page. Both are expected. fonts.css must declare
-            every family that futurism.css (display, UI, mono) and the RFP
-            paper styles (Archivo, Source Serif 4) use. Still not next/font
-            on purpose: it downloads fonts at build time, and that download
-            would add a network failure mode to every deploy. */}
+            two tags of its own. <link rel="preconnect" href="/"> (the
+            site's own origin) is in the HTML of prerendered pages; on the
+            other pages React adds it in the browser. <meta
+            name="next-size-adjust"> is on every page. Both are expected.
+            fonts.css must declare every family that futurism.css (display,
+            UI, mono) and the RFP paper styles (Archivo, Source Serif 4)
+            use. Still not next/font/google on purpose: it downloads fonts
+            at build time, and that download would add a network failure
+            mode to every deploy. This change did not evaluate
+            next/font/local. */}
         <noscript>
           <style>{`.rise{opacity:1 !important;transform:none !important}`}</style>
         </noscript>

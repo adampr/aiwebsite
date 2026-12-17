@@ -15,8 +15,9 @@
    Packages (devDependencies): @fontsource-variable for Archivo, Manrope and
    Source Serif 4 upright; @fontsource for Julius Sans One, JetBrains Mono
    and Source Serif 4 italic. npm ci installs them from the lockfile.
-   Still not next/font on purpose: it downloads fonts at build time, and that
-   download would add a network failure mode to every deploy.
+   Still not next/font/google on purpose: it downloads fonts at build time,
+   and that download would add a network failure mode to every deploy. This
+   change did not evaluate next/font/local.
    One variable file can draw every weight of its family. Each listed weight
    keeps its own rule with one font-weight. A page that asks for another
    weight then gets the same listed weight as before (the CSS font-matching
