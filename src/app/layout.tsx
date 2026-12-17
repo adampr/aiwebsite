@@ -86,8 +86,9 @@ export default function RootLayout({
             that link at the edge, and React then failed to hydrate every
             page (error #418). Because the CSS names font files, Next adds
             two tags of its own. <link rel="preconnect" href="/"> (the
-            site's own origin) is in the HTML of prerendered pages; on the
-            other pages React adds it in the browser. <meta
+            site's own origin) is in the HTML of prerendered pages. On
+            the dynamic pages React adds it in the browser. The served
+            404 page gets it in neither form. <meta
             name="next-size-adjust"> is on every page. Both are expected.
             fonts.css must declare every family that futurism.css (display,
             UI, mono) and the RFP paper styles (Archivo, Source Serif 4)

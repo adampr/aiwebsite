@@ -28,8 +28,15 @@
 //      family must not replace the site's file. The file is a WOFF2 file inside the Fontsource package of its
 //      family under node_modules, that package is a devDependency, and the package's metadata names the family.
 //
-// Known limits (these regressions pass the test; a review on 2026-12-17 left them open on purpose):
-//   - an import() whose path is a template string or a variable, such as import(`@fontsource/manrope/${w}.css`);
+// Known limits: these regressions pass the test. The list names the known forms, not every possible one. A review
+// on 2026-12-17 left them open on purpose, because each needs deliberately odd code:
+//   - an import() or require() whose path is a template string or a variable, such as
+//     import(`@fontsource/manrope/${w}.css`);
+//   - a namespace import of ./fonts.css whose name is unused (import * as F from "./fonts.css"). It counts as the
+//     import of case 2, but a compiler with TypeScript's default settings may drop the line, and the site would
+//     then have no web fonts;
+//   - an at-rule name written with a CSS escape, such as @font\-face or @imp\ort, in a CSS file other than fonts.css
+//     (in fonts.css, case 5 sees it);
 //   - an @font-face rule written inside a <style> element, or another string, in a .tsx or .ts file;
 //   - CSS outside src/ (a stylesheet under public/ that a page links, or a package's own CSS) is not read.
 //
@@ -92,11 +99,10 @@ const PROPERTIES = ["font-family", "font-style", "font-weight", "font-display", 
 // file, and the 90 code points of its unicode-range.
 const SUPPLEMENT = { family: "Archivo", style: "normal", weight: "700", display: "swap" };
 // A deliberate change of the range updates SUPPLEMENT_RANGE here and the rule in globals.css together.
-// Check a new range against the font files first, with a font reader (fontTools). Every code point must be in
+// Check a new range against the font files first, with a font reader such as fontTools. Every code point must be in
 // public/brand/fonts/Archivo-Bold.ttf. None may be in the three Archivo files that fonts.css names (latin,
-// latin-ext, vietnamese); otherwise the TTF would replace the site's file for that character. The 2026-12-17 check
-// was the own-fonts round's p4-supplement.py (~/WorkingTemp/aicompany-patch-20261213/site-aiw-fonts-1217/engineer/
-// scripts/). It found all 90 code points in the TTF and none in any of the three Archivo files.
+// latin-ext, vietnamese); otherwise the TTF would replace the site's file for that character. The last check, on
+// 2026-12-17, found all 90 code points in the TTF and none in any of the three Archivo files.
 const SUPPLEMENT_FILE = "/brand/fonts/Archivo-Bold.ttf";
 const SUPPLEMENT_RANGE =
   "U+2010-2011, U+2015, U+2017, U+2021, U+2030, U+203E, U+2052, U+02D8-02D9, U+02DB, U+0302, U+0306-0307, U+030A-030C, U+030F, U+0311-0313, U+031B, U+0324, U+0326-0328, U+032E, U+0331, U+0335-0338, U+0394, U+03A9, U+03BC, U+03C0, U+2070, U+2074-2079, U+207F-2089, U+2099, U+2105, U+2116-2117, U+2126, U+212E, U+2190, U+2192, U+2194-2195, U+21A8, U+2202, U+2205-2206, U+220F, U+2211, U+2219-221A, U+221E-221F, U+2229, U+222B, U+2248, U+2260-2261, U+2264-2265, U+2302, U+2310, U+2320-2321, U+25CA, U+27E8-27E9, U+FB01-FB02";
