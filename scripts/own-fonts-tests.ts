@@ -12,9 +12,10 @@
 //      (index.css, 400.css, wght.css ...), whose rules differ from fonts.css (a weight range, an older latin-ext
 //      range).
 //   4. No CSS file under src/ other than fonts.css declares an @font-face rule (in any letter case) for one of the
-//      five families. The one exception is the Archivo 700 supplement in globals.css. It must exist exactly once,
-//      its file must be /brand/fonts/Archivo-Bold.ttf, and its unicode-range must hold exactly the code points of
-//      SUPPLEMENT_RANGE below.
+//      five families. The one exception is the Archivo 700 supplement in globals.css. It must exist exactly once.
+//      It holds the same six properties as a fonts.css rule, each once, with the values of SUPPLEMENT below: its
+//      file must be /brand/fonts/Archivo-Bold.ttf, and its unicode-range must hold exactly the code points of
+//      SUPPLEMENT_RANGE.
 //   5. fonts.css holds nothing but comments and top-level @font-face rules (no @media, @supports or @layer around
 //      them, no other rule). Each rule holds exactly the six properties of Google's stylesheet (font-family,
 //      font-style, font-weight, font-display, src, unicode-range).
@@ -30,9 +31,7 @@
 // Known limits (these regressions pass the test; a review on 2026-12-17 left them open on purpose):
 //   - an import() whose path is a template string or a variable, such as import(`@fontsource/manrope/${w}.css`);
 //   - an @font-face rule written inside a <style> element, or another string, in a .tsx or .ts file;
-//   - CSS outside src/ (a stylesheet under public/ that a page links, or a package's own CSS) is not read;
-//   - the supplement rule's other properties are not compared: a changed font-style or font-display, or an added
-//     property such as size-adjust, passes (case 5 pins the six properties in fonts.css only).
+//   - CSS outside src/ (a stylesheet under public/ that a page links, or a package's own CSS) is not read.
 //
 // Deliberate failures (each one changes nothing a visitor receives, and the test fails on purpose):
 //   - the layout imports the same file under another path, such as "@/app/fonts.css" (case 2 wants "./fonts.css");
@@ -87,9 +86,11 @@ const RANGES: Record<string, string> = {
   latin:
     "U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD",
 };
-// The six properties of every rule of Google's stylesheet, and so of every rule of fonts.css.
+// The six properties of every rule of Google's stylesheet, and so of every rule of fonts.css and of the supplement.
 const PROPERTIES = ["font-family", "font-style", "font-weight", "font-display", "src", "unicode-range"];
-// The Archivo 700 supplement in globals.css: its file, and the 90 code points of its unicode-range.
+// The Archivo 700 supplement in globals.css: its family, style, weight and font-display as on 2026-12-17, its
+// file, and the 90 code points of its unicode-range.
+const SUPPLEMENT = { family: "Archivo", style: "normal", weight: "700", display: "swap" };
 // A deliberate change of the range updates SUPPLEMENT_RANGE here and the rule in globals.css together.
 // Check a new range against the font files first, with a font reader (fontTools). Every code point must be in
 // public/brand/fonts/Archivo-Bold.ttf. None may be in the three Archivo files that fonts.css names (latin,
@@ -248,6 +249,18 @@ async function main() {
     assert.deepEqual(others, [], `@font-face rules for a site family outside fonts.css: ${others.join("; ")}`);
     assert.equal(supplements.length, 1, `src/app/globals.css must hold the Archivo 700 supplement rule exactly once (found ${supplements.length})`);
     const s = supplements[0]!;
+    // Every property of the supplement, each once, with its value: an added size-adjust or a changed font-display fails.
+    assert.deepEqual(
+      [...s.decls.keys()].sort(),
+      [...PROPERTIES].sort(),
+      `the supplement rule holds exactly ${PROPERTIES.join(", ")} (it holds ${[...s.decls.keys()].join(", ")})`,
+    );
+    for (const [k, v] of s.decls) assert.equal(v.length, 1, `the supplement rule writes ${k} ${v.length} times`);
+    assert.deepEqual(
+      { family: s.family, style: s.style, weight: s.weight, display: s.display },
+      SUPPLEMENT,
+      "the supplement's family, font-style, font-weight or font-display changed",
+    );
     const ttf = s.src.match(/^url\(\s*["']?([^"')]+)["']?\s*\) format\(["']truetype["']\)$/);
     assert.ok(ttf, `the supplement's src must be one url() with format("truetype") (${s.src})`);
     assert.equal(ttf[1], SUPPLEMENT_FILE, `the supplement's file must be ${SUPPLEMENT_FILE}`);
