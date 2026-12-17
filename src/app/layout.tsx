@@ -79,15 +79,19 @@ export default function RootLayout({
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeScript(true) }} />
         {/* Web fonts: no <link> to an outside font host here, on purpose.
-            ./fonts.css (imported above) declares every face, and the build
-            serves the files from /_next/static/media/. Until 2026-12-17
-            this head linked the Google Fonts stylesheet. The Cloudflare
-            Fonts feature rewrote that link at the edge, and React then
-            failed to hydrate every page (error #418). fonts.css must declare
+            ./fonts.css (imported above) declares every face. The build
+            copies the font files to /_next/static/media/, and the site
+            serves them from there. Until 2026-12-17 this head linked the
+            Google Fonts stylesheet. The Cloudflare Fonts feature rewrote
+            that link at the edge, and React then failed to hydrate every
+            page (error #418). Because the CSS names font files, Next adds
+            <link rel="preconnect" href="/"> (the site's own origin) to
+            prerendered pages and <meta name="next-size-adjust"> to every
+            page. Both are expected. fonts.css must declare
             every family that futurism.css (display, UI, mono) and the RFP
             paper styles (Archivo, Source Serif 4) use. Still not next/font
-            on purpose: that downloads fonts at build time and adds a
-            deploy-time network failure mode on the VM. */}
+            on purpose: it downloads fonts at build time, and that download
+            would add a network failure mode to every deploy. */}
         <noscript>
           <style>{`.rise{opacity:1 !important;transform:none !important}`}</style>
         </noscript>

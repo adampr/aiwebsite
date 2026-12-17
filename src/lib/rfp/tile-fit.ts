@@ -61,9 +61,9 @@ export const MAX_VALUE_EM = (NARROWEST_TILE_INNER_PX * TILE_FIT.slack) / TILE_FI
 
 // Archivo Bold advance widths in 1/1000 em (unitsPerEm is 1000), keyed by code point, for every
 // real glyph in public/brand/fonts/Archivo-Bold.ttf (v2.001, the face both files embed). The Archivo
-// 700 the screen loads (src/app/fonts.css; since 2026-12-17 the site's own copy of the Google Fonts
-// files) has identical advances for every printable ASCII character (measured 2026-09-30, again
-// 2026-12-17); the glyphs its subsets do not serve reach the screen from this same TTF
+// 700 the screen loads (src/app/fonts.css; since 2026-12-17 a copy of the files Google Fonts served
+// to Chrome and Firefox) has identical advances for every printable ASCII character (measured
+// 2026-09-30, again 2026-12-17); the glyphs its subsets do not serve reach the screen from this same TTF
 // (globals.css, the unicode-range Archivo face). Regenerate with `npm run rfp:tile-metrics`;
 // test:rfptilefit re-reads the font through pdfkit (the PDF emitter's own measurer) and fails if
 // this table drifts.

@@ -7,18 +7,22 @@
    threw a hydration error (#418) on every page.
    These rules repeat that stylesheet: the same family names, styles,
    weights, font-display and unicode-range, in the same order. For 11 of the
-   13 faces the files are byte for byte the files Google Fonts served on
-   2026-12-17. JetBrains Mono uses one static file per weight. Its glyph
-   widths equal Google's, and at 400 its glyph shapes do too.
+   13 faces the files are byte for byte the files Google Fonts served to
+   Chrome and Firefox on 2026-12-17. Safari received files that differ only
+   in hinting tables (same characters, widths and outlines). JetBrains Mono
+   uses one static file per weight. Its glyph widths equal Google's, and at
+   400 its glyph shapes do too.
    Packages (devDependencies): @fontsource-variable for Archivo, Manrope and
    Source Serif 4 upright; @fontsource for Julius Sans One, JetBrains Mono
    and Source Serif 4 italic. npm ci installs them from the lockfile.
-   Still not next/font on purpose: it downloads fonts at build time and adds
-   a deploy-time network failure mode on the VM.
+   Still not next/font on purpose: it downloads fonts at build time, and that
+   download would add a network failure mode to every deploy.
    One variable file can draw every weight of its family. Each listed weight
    keeps its own rule with one font-weight. A page that asks for another
-   weight then gets the nearest listed weight, as before. Do not merge the
-   rules into a weight range.
+   weight then gets the same listed weight as before (the CSS font-matching
+   rules pick it). Do not merge the rules into a weight range.
+   Do not add a local() source: a visitor's installed copy of a family would
+   then replace the site's file.
    Order counts: where two rules of one face cover a character, the browser
    tries the later rule first.
    The Archivo 700 rule in globals.css adds glyphs these files lack.

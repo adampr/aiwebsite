@@ -1323,10 +1323,10 @@ select.input option {
 }
 /* The Archivo Bold glyphs that the Archivo 700 files of fonts.css do not
    carry (Greek, superscripts, arrows, math operators ...), from the TTF the
-   Word and PDF files embed. (Those files are byte for byte the Google Fonts
-   files the site loaded until 2026-12-17.) tile-fit.ts measures a stat value
-   against that TTF, so a less-than-or-equal sign or a superscript in a value
-   must be set in it on screen too, not in a system face.
+   Word and PDF files embed. (Those files are byte for byte the files Google
+   Fonts served to Chrome and Firefox on 2026-12-17.) tile-fit.ts measures a
+   stat value against that TTF, so a less-than-or-equal sign or a superscript
+   in a value must be set in it on screen too, not in a system face.
    The file is fetched only when a page shows one of these characters.
    This rule must come after fonts.css: layout.tsx imports fonts.css first. */
 @font-face {

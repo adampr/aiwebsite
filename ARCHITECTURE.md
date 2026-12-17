@@ -1,6 +1,6 @@
 # ARCHITECTURE — ai.xl.net (XL.net AI site + Tron Netter)
 
-Last verified against code: 2026-12-17 THE SITE CARRIES ITS OWN FONT FILES (owner's Decision 14, choice 2). Every page of ai.xl.net threw React error #418 in a real browser: the zone's Cloudflare Fonts feature removed the two preconnect links to Google's font hosts and replaced the Google Fonts stylesheet `<link>` with an inline `<style>` (files under `/cf-fonts/`), so React met a different `<head>` and rendered the page again in the browser (older than any deploy of that week). Now `<head>` holds no font link, and `src/app/fonts.css` (imported by `layout.tsx` before `globals.css`) declares the same 13 faces in 65 `@font-face` rules: same family names, styles, weights, `font-display: swap`, subsets, `unicode-range` and rule order as Google's stylesheet of that day. The full description: §4 **Fonts**. **Packages** (devDependencies, like `tailwindcss`: only the build reads them; `npm ci --include=dev` installs them): `@fontsource-variable/archivo` 5.3.1, `@fontsource-variable/manrope` 5.3.2, `@fontsource-variable/source-serif-4` 5.3.2, `@fontsource/jetbrains-mono` 5.3.1, `@fontsource/julius-sans-one` 5.3.1, `@fontsource/source-serif-4` 5.3.2: each the registry's `latest` (read 2026-12-17 3:04 to 3:36 PM CST; all published 2026-12-06), OFL-1.1, no dependencies, no install script, no `bin`, no JavaScript, no native addon, no `engines`. The lock adds exactly these six. **Why the variable packages for Archivo, Manrope and Source Serif 4 upright, and not the static `@fontsource/*` per-weight files** (the first plan): read with fontTools, the static files of those 9 faces are NOT Google's files (they are instances cut per weight; Source Serif 4 600 differs by 1/1000 em in 47 advance widths and up to 2.1/1000 em in outlines), and the per-face CSS of three static packages declares an older latin-ext range (`U+20AD-20C0` for Google's `U+20AD-20C4`; no file carries U+20C1-20C4). The variable packages carry Google's exact bytes for those 9 faces, and the static packages for Julius Sans One and Source Serif 4 italic: 53 of the 65 rules (11 of 13 faces) point at a file byte for byte equal to the one Google served that day. **JetBrains Mono** (2 faces, 12 rules) uses the static `@fontsource/jetbrains-mono`, because no package carries Google's bytes (Google served a variable copy cut to the weights 400 to 800). Read with fontTools against Google's files, in all 6 subsets: the same characters and the same GSUB, GPOS, GDEF, gasp and prep tables; every advance equal at 400 and 500; every outline equal at 400; at 500 the outlines differ by at most 1/1000 em (223 of the 229 latin glyphs). The variable `@fontsource-variable/jetbrains-mono` was tried first and dropped: its latin file is 40,404 bytes, against Google's 31,432 and the static 400 file's 21,168. A page that uses both JetBrains Mono weights now fetches two latin files (43,000 bytes). One variable file serves several weights; each weight keeps its own rule with one `font-weight`, so a weight outside the list renders as before. The build copies the 35 files to `/_next/static/media/<name>.<hash>.woff2` (517,032 bytes; Google served 29 files of 495,968 bytes, because one JetBrains Mono file served both weights). The Archivo 700 supplement (§5.17, `globals.css`) still comes after these rules; the new Archivo files lack all 90 of its code points, as Google's did, and match the TTF's advances for all 95 printable ASCII characters at weight 700. **Test:** `npm run test:ownfonts` (`scripts/own-fonts-tests.ts`). **Host steps:** none beyond the normal deploy (no setting, no migration, no nginx change; the site sends no Content-Security-Policy). The last proof is a real-browser read of the live site through Cloudflare after the deploy.
+Last verified against code: 2026-12-17 THE SITE CARRIES ITS OWN FONT FILES (owner's Decision 14, choice 2). Every page of ai.xl.net threw React error #418 in a real browser: the zone's Cloudflare Fonts feature removed the two preconnect links to Google's font hosts and replaced the Google Fonts stylesheet `<link>` with an inline `<style>` (files under `/cf-fonts/`), so React met a different `<head>` and rendered the page again in the browser (older than any deploy of that week). Now `<head>` holds no link to an outside font host (Next adds a preconnect to the site's own origin and a `next-size-adjust` meta tag; §4 **Fonts**), and `src/app/fonts.css` (imported by `layout.tsx` before `globals.css`) declares the same 13 faces in 65 `@font-face` rules: same family names, styles, weights, `font-display: swap`, subsets, `unicode-range` and rule order as Google's stylesheet of that day. The full description: §4 **Fonts**. **Packages** (devDependencies, like `tailwindcss`: only the build reads them, and during a deploy the build runs on the dev box, §9 step 1a; `npm ci --include=dev` installs them): `@fontsource-variable/archivo` 5.3.1, `@fontsource-variable/manrope` 5.3.2, `@fontsource-variable/source-serif-4` 5.3.2, `@fontsource/jetbrains-mono` 5.3.1, `@fontsource/julius-sans-one` 5.3.1, `@fontsource/source-serif-4` 5.3.2: each the registry's `latest` (read 2026-12-17 3:04 to 3:36 PM CST; all published 2026-12-06), OFL-1.1, no dependencies, no install script, no `bin`, no JavaScript, no native addon, no `engines`. The lock adds exactly these six. **Why the variable packages for Archivo, Manrope and Source Serif 4 upright, and not the static `@fontsource/*` per-weight files** (the first plan): read with fontTools, the static files of those 9 faces are NOT Google's files (they are instances cut per weight; Source Serif 4 600 differs by 1/1000 em in 47 advance widths and up to 2.1/1000 em in outlines), and the per-face CSS of three static packages declares an older latin-ext range (`U+20AD-20C0` for Google's `U+20AD-20C4`; no file carries U+20C1-20C4). The variable packages carry those 9 faces, and the static packages Julius Sans One and Source Serif 4 italic, byte for byte as Google Fonts served them to Chrome and Firefox that day: 53 of the 65 rules (11 of 13 faces) point at such a file. Safari received files that differ only in hinting tables (same characters, widths and outlines; the review's GETs and fontTools read, 2026-12-17). **JetBrains Mono** (2 faces, 12 rules) uses the static `@fontsource/jetbrains-mono`, because no package carries Google's bytes (Google served a variable copy cut to the weights 400 to 800). Read with fontTools against Google's files, in all 6 subsets: the same characters and the same GSUB, GPOS, GDEF, gasp and prep tables; every advance equal at 400 and 500; every outline equal at 400; at 500 the outlines differ by at most 1/1000 em (223 of the 229 latin glyphs). The variable `@fontsource-variable/jetbrains-mono` was tried first and dropped: its latin file is 40,404 bytes, against Google's 31,432 and the static 400 file's 21,168. A page that uses both JetBrains Mono weights now fetches two latin files (43,000 bytes). One variable file serves several weights; each weight keeps its own rule with one `font-weight`, so a weight outside the list renders as before. The build copies the 35 files to `/_next/static/media/<name>.<hash>.woff2` (517,032 bytes; Google served Chrome 29 files of 495,968 bytes, because one JetBrains Mono file served both weights). The Archivo 700 supplement (§5.17, `globals.css`) still comes after these rules; the new Archivo files lack all 90 of its code points, as Google's did, and match the TTF's advances for all 95 printable ASCII characters at weight 700. **Test:** `npm run test:ownfonts` (`scripts/own-fonts-tests.ts`). After the same day's review it also reads the layout's real import statements (an import inside a comment does not count), refuses a `local()` source, refuses an `@font-face` rule for a site family outside `fonts.css` (the Archivo 700 supplement excepted, which must exist exactly once), and refuses any import of a Fontsource package under `src/`. **Host steps:** none beyond the normal deploy (no setting, no migration, no nginx change; the site sends no Content-Security-Policy). The last proof is a real-browser read of the live site through Cloudflare after the deploy.
 
 Last verified against code: 2026-12-17 BRAIN PIN v1.199 (`d4bfd373d4f6`) -> **v1.200** (`ac5c09fd0875`, build `421a906e8bf4`): ONE ISSUE (xldev #1018, released as #1019): a new memory no longer retires another memory whose key shares a word with it, and a filed answer no longer makes the user's lasting memory expire. No library moves, no migration (57), no setting, no SDK change (0.4.0 / 0.3.0), no route change. What this host will and will not serve differently: the entry "### Brain v1.200 ac5c09fd0875".
 
@@ -2171,7 +2171,12 @@ own component rules), holds only the editing-notes window chrome (`.doc-notes*`)
 the governance and RFP document panes (§5.12, §5.17).
 
 **Fonts (since 2026-12-17: the site carries its own font files).** No page names an outside
-font host: `<head>` holds no font `<link>` and no preconnect. `src/app/fonts.css` declares 13
+font host: `<head>` holds no `<link>` to one. Because the CSS names font files, the build lists
+the app's pages in `.next/server/next-font-manifest.json`, each with an empty preload list, and
+sets `appUsingSizeAdjust: true`. Next then adds two tags of its own, both about the site itself:
+`<link rel="preconnect" href="/" crossorigin="">` on prerendered pages (the site's own origin;
+`next/dist/server/app-render/get-layer-assets.js`), and `<meta name="next-size-adjust" content="">`
+on every page (`app-render.js`). `src/app/fonts.css` declares 13
 faces in 65 `@font-face` rules: Julius Sans One 400; Manrope 300, 400, 500, 600; JetBrains Mono
 400, 500; Archivo 500, 600, 700; Source Serif 4 400, 400 italic, 600. Every rule has
 `font-display: swap`, ONE `font-weight` (never a range) and the `unicode-range` of its
@@ -2182,13 +2187,16 @@ two rules of one face cover a character, the browser tries the later rule first)
 `src` is one WOFF2 file from a Fontsource package under `node_modules`, named by a path relative
 to `fonts.css`; the build copies each file to `/_next/static/media/<name>.<hash>.woff2` (Next sends
 `Cache-Control: public, max-age=31536000, immutable`). The packages are devDependencies, like
-`tailwindcss`, because only the build reads them; the deploy's `npm ci --include=dev` (§9)
-installs them from the lockfile, so a deploy downloads no font from a font host.
+`tailwindcss`, because only the build reads them. During a deploy the build runs on the dev box
+(§9 step 1a, `DEPLOY_BUILD_MODE=local-artifact`); its `npm ci --include=dev` installs the
+packages from the lockfile when the lockfile is newer than the installed tree. So a deploy
+downloads no font from a font host.
 `@fontsource-variable/{archivo,manrope,source-serif-4}` give the variable files (one file
 serves several weights, as Google served it). `@fontsource/{julius-sans-one,jetbrains-mono,source-serif-4}`
 give the static files (Julius Sans One; JetBrains Mono 400 and 500, one file per weight;
 Source Serif 4 italic 400). For 11 of the 13 faces the files are byte for byte the files
-Google Fonts served on 2026-12-17. JetBrains Mono's static files are not Google's bytes, but
+Google Fonts served to Chrome and Firefox on 2026-12-17. Safari received files that differ only
+in hinting tables (same characters, widths and outlines). JetBrains Mono's static files are not Google's bytes, but
 every glyph width equals Google's at both weights; at 400 every glyph shape does too, and at
 500 the shapes differ by at most 1/1000 em. `src/app/layout.tsx` imports `./fonts.css` before `./globals.css`, so the Archivo 700
 supplement rule in globals.css (glyphs these files lack, from `/brand/fonts/Archivo-Bold.ttf`;
@@ -2196,10 +2204,19 @@ supplement rule in globals.css (glyphs these files lack, from `/brand/fonts/Arch
 rewrote the former Google Fonts `<link>` at the edge into an inline `<style>` with
 `/cf-fonts/` files, and React then threw a hydration error (#418) on every page; with no font
 link, that feature has nothing to rewrite. Still not `next/font`: it downloads fonts at build
-time and adds a deploy-time network failure mode on the VM. `npm run test:ownfonts`
-(`scripts/own-fonts-tests.ts`) fails when a file under `src/` names a Google font host, when
-the faces, weights, styles, `font-display` or subsets of `fonts.css` differ from the 13 above,
-or when a rule's file is missing from its Fontsource package.
+time, and that download would add a network failure mode to every deploy. `npm run test:ownfonts`
+(`scripts/own-fonts-tests.ts`) fails in each of these cases:
+- a file under `src/` names a Google font host;
+- `layout.tsx` has no import statement of `./fonts.css` before the one of `./globals.css` (the
+  TypeScript parser reads the statements, so an import inside a comment does not count);
+- a file under `src/` imports a Fontsource package (a script import, `require()`, `import()` or
+  a CSS `@import`);
+- a CSS file under `src/` other than `fonts.css` declares an `@font-face` rule for one of the
+  five families, except the Archivo 700 supplement in `globals.css`, which must exist exactly once;
+- the faces, weights, styles, `font-display` or subsets of `fonts.css` differ from the 13 above,
+  or a rule writes a property twice;
+- a rule's `src` is not exactly one `url()` with `format("woff2")` (a `local()` source fails), or
+  its file is missing from its Fontsource package.
 
 `futurism.css` §1c additionally defines every `--site-*` token of the module theme contract
 (`packages/aicompany/architecture.md` §4.2) in both themes (`:root` dark defaults +
@@ -11309,7 +11326,8 @@ SHEET: `@property --rfpdoc-tile-design` (`<length>`, inherits, initial 32px)
 is declared `clamp(24px, 4.8cqw, 32px)` on `.rfpdoc-tiles`, where it computes
 to px against `.rfpdoc-page` (inside a tile, which is its own container,
 `cqw` would mean the tile). The screen's Archivo 700 (`src/app/fonts.css`; since
-2026-12-17 the site's own copy, byte for byte Google Fonts' files) has the vendored TTF's
+2026-12-17 the site's own copy, byte for byte the files Google Fonts served to Chrome and
+Firefox) has the vendored TTF's
 advances for every printable ASCII character but its files do not carry 90
 of the face's glyphs (Greek, superscripts, arrows, math operators, and 8
 punctuation marks such as U+2030 that its latin subset declares in
