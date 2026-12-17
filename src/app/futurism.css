@@ -9,7 +9,8 @@
    Display: Julius Sans One (thin, wide, monumental caps)
    UI: Manrope (quiet geometric sans)
    Data: JetBrains Mono (sparingly)
-   The Google Fonts @import moved to the top of globals.css: this file is
+   The site serves these faces itself: src/app/fonts.css declares them, and
+   src/app/layout.tsx imports it. Add no font @import to this file: it is
    imported with layer(base), and an @import inside a layer is invalid CSS
    (must precede all other rules). next/font deliberately not used (would
    add a build-time font download / deploy-time network failure mode).

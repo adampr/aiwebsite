@@ -1,8 +1,8 @@
-/* Webfonts load via <link> tags in src/app/layout.tsx, NOT from here: a
-   remote @import at this position was silently dropped by the CSS build
-   (prod chunks shipped with zero fonts.googleapis references and the whole
-   site fell back to system fonts). If you add a font family, update the
-   layout.tsx <link> href. */
+/* Web fonts: src/app/fonts.css declares every face, and the site serves the
+   files itself. src/app/layout.tsx imports fonts.css before this file. Do
+   not add a remote font @import here: the CSS build once dropped one
+   silently, and the whole site fell back to system fonts. If you add a font
+   family or weight, add its rules to fonts.css. */
 @import "tailwindcss";
 /* Elegant Futurism design system (tokens, themes, type, components, motion).
    Imported into the base layer so Tailwind utilities in components still win
@@ -1321,20 +1321,22 @@ select.input option {
   text-transform: none;
   color: #9a3412;
 }
-/* The Archivo Bold glyphs Google Fonts' Archivo 700 files do not carry
-   (Greek, superscripts, arrows, math operators ...), from the TTF the Word
-   and PDF files embed. tile-fit.ts measures a stat value against that TTF,
-   so a less-than-or-equal sign or a superscript in a value must be set in it
-   on screen too, not in a system face.
-   The file is fetched only when a page shows one of these characters. */
+/* The Archivo Bold glyphs that the Archivo 700 files of fonts.css do not
+   carry (Greek, superscripts, arrows, math operators ...), from the TTF the
+   Word and PDF files embed. (Those files are byte for byte the Google Fonts
+   files the site loaded until 2026-12-17.) tile-fit.ts measures a stat value
+   against that TTF, so a less-than-or-equal sign or a superscript in a value
+   must be set in it on screen too, not in a system face.
+   The file is fetched only when a page shows one of these characters.
+   This rule must come after fonts.css: layout.tsx imports fonts.css first. */
 @font-face {
   font-family: Archivo;
   font-style: normal;
   font-weight: 700;
   font-display: swap;
   src: url("/brand/fonts/Archivo-Bold.ttf") format("truetype");
-  /* U+2010..2052 sit inside Google latin's declared U+2000-206F but are
-     absent from its file. */
+  /* U+2010..2052 sit inside the latin rule's declared U+2000-206F
+     (fonts.css) but are absent from its file. */
   unicode-range: U+2010-2011, U+2015, U+2017, U+2021, U+2030, U+203E, U+2052,
     U+02D8-02D9, U+02DB, U+0302, U+0306-0307, U+030A-030C,
     U+030F, U+0311-0313, U+031B, U+0324, U+0326-0328, U+032E, U+0331,
